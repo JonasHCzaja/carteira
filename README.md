@@ -1,4 +1,5 @@
 # Carteira de Investimentos
+![CI](https://github.com/JonasHCzaja/carteira/actions/workflows/ci.yml/badge.svg)
 
 API REST para registro de operações de compra e venda de ativos e apuração da posição
 consolidada, com preço médio ponderado.
