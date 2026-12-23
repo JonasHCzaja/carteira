@@ -4,8 +4,8 @@
 API REST para registro de operações de compra e venda de ativos e apuração da posição
 consolidada, com preço médio ponderado.
 
-> **Status: em construção.** O cadastro de ativos está funcionando. O registro de operações, o
-> cálculo de preço médio e os testes automatizados são os próximos passos.
+> **Status: em construção.** O cadastro de ativos e o registro de operações estão funcionando.
+> O cálculo de posição com preço médio ponderado é o próximo passo.
 
 ## Por que este projeto
 
@@ -136,17 +136,38 @@ independentes: `FII` com `BRL` é um fundo imobiliário brasileiro, `FII` com `U
 |---|---|---|---|
 | `POST` | `/ativos` | Cadastra um ativo, criando o emissor se necessário | 201 + `Location`, 400, 409 |
 | `GET` | `/ativos` | Lista paginada de ativos | 200, 400 |
+| `POST` | `/operacoes` | Registra uma compra ou venda de um ativo já cadastrado | 201 + `Location`, 400, 404 |
+| `GET` | `/operacoes` | Lista paginada de operações, com filtro opcional por ticker | 200, 400 |
 
 ### Paginação e ordenação
+
+As duas listagens aceitam os parâmetros padrão do Spring Data:
 
 | Parâmetro | Significa | Padrão |
 |---|---|---|
 | `page` | página, começando em **zero** | `0` |
 | `size` | itens por página, no máximo **100** | `20` |
-| `sort` | `campo,asc\|desc` — apenas `id`, `ticker`, `nome`, `tipo` ou `moeda` | `ticker,asc` |
+| `sort` | `campo,asc\|desc` — restrito por endpoint, veja abaixo | varia |
+
+| Endpoint | Campos ordenáveis | Ordem padrão |
+|---|---|---|
+| `GET /ativos` | `id`, `ticker`, `nome`, `tipo`, `moeda` | `ticker,asc` |
+| `GET /operacoes` | `id`, `data`, `quantidade`, `precoUnitario` | `data,desc` |
 
 Ordenação por campo fora da lista permitida devolve **400** com a relação dos campos aceitos.
 O motivo está nas decisões técnicas.
+
+### Filtro de operações
+
+```bash
+curl -s "localhost:8080/operacoes?ticker=PETR4"
+```
+
+O parâmetro é opcional: sem ele, a listagem traz todas as operações. **Presente e vazio
+(`?ticker=`) devolve 400** — pedido ambíguo é recusado, não adivinhado.
+
+Um ticker que não casa com nenhuma operação devolve **200 com `content` vazio**, não 404: a
+coleção existe, o que não existe é o resultado.
 
 ### Exemplo de cadastro
 
@@ -173,6 +194,35 @@ Location: http://localhost:8080/ativos/1
 
 Cadastrar um segundo ativo do mesmo emissor **reaproveita** o emissor existente — identificado
 pelo CNPJ quando houver, pelo nome quando o emissor for estrangeiro e não tiver um.
+
+### Exemplo de operação
+
+O ativo precisa estar cadastrado: a operação carrega só o ticker, e isso não basta para criar um
+ativo correto. Ticker desconhecido devolve **404**, que é como um erro de digitação vira erro
+visível em vez de posição fantasma.
+
+```bash
+curl -i -X POST localhost:8080/operacoes \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ticker": "PETR4",
+    "tipo": "COMPRA",
+    "quantidade": 100,
+    "precoUnitario": 30.00,
+    "data": "2026-11-03T10:15:00"
+  }'
+```
+
+```
+HTTP/1.1 201
+Location: http://localhost:8080/operacoes/1
+
+{"id":1,"ativoTicker":"PETR4","ativoNome":"Petrobras PN","tipo":"COMPRA",
+ "quantidade":100.00000000,"precoUnitario":30.00000000,"data":"2026-11-03T10:15:00"}
+```
+
+A operação guarda **data e hora**, não só a data: o preço médio depende da ordem, e duas
+operações do mesmo ativo no mesmo dia produzem resultados diferentes conforme a sequência.
 
 ### Erros
 
@@ -213,7 +263,7 @@ Parâmetro de consulta inválido:
 
 ## Decisões técnicas
 
-As cinco principais estão abaixo. As demais — vinte, no formato completo — estão em
+As sete principais estão abaixo. As demais, no formato completo, estão em
 [DECISOES-TECNICAS.md](DECISOES-TECNICAS.md).
 
 **A posição é calculada a cada consulta, a partir das operações.**
@@ -257,18 +307,45 @@ campo sensível adicionado amanhã não é ordenável até alguém decidir que �
 de Bean Validation no parâmetro do controller — `sort` é query string, e o service não conhece
 HTTP. O custo é manter a lista.
 
+**Um endpoint de listagem com filtros opcionais, não uma rota por combinação.**
+
+Sem isso, cada filtro novo multiplicaria as rotas: com `ticker`, `tipo` e `moeda`, o desenho por
+combinação exige **sete** métodos — um para cada subconjunto não vazio — e com quatro filtros,
+quinze. Escolhi um endpoint com parâmetros opcionais porque filtro é parâmetro, não rota, e
+porque a forma do endpoint é contrato público enquanto a implementação do service não é: decidir
+agora custa zero e evita quebrar clientes depois.
+
+O custo é um desvio no controller escolhendo qual consulta chamar. Quando o segundo filtro
+entrar, ele vira um objeto de filtro passado ao service, com `Specification` montando a consulta.
+
+**O ativo não é criado a partir de uma operação.**
+
+Sem o 404, um ticker digitado errado criaria um ativo novo em silêncio, e a carteira passaria a
+exibir uma posição fantasma — num sistema cujo propósito inteiro é estar certo. A criação
+automática do **emissor** é diferente porque a requisição carrega nome e CNPJ; a operação carrega
+só o ticker, que não basta para criar um ativo correto. Criação automática só é segura quando o
+pedido traz o suficiente para criar a coisa certa.
+
+O custo são dois passos para a primeira compra de cada papel. Isso muda quando o ticker puder
+ser verificado contra uma fonte externa — e aí a criação automática passa a ser defensável.
+
 ## Próximos passos
 
 Em ordem de prioridade:
 
-1. **Endpoints de ativo e operação**, com DTOs e tratamento de erro padronizado pela RFC 9457
-2. **Preço médio ponderado**, com os casos de venda e de posição zerada cobertos por teste
-3. **Consulta de posição consolidada**
-4. **Testes em quatro níveis**: regra de negócio, repositório com Testcontainers, contrato HTTP e
+1. **Preço médio ponderado e consulta de posição**, com os casos de venda e de posição zerada
+   cobertos por teste
+2. **Testes em quatro níveis**: regra de negócio, repositório com Testcontainers, contrato HTTP e
    ponta a ponta
-5. **Cotação via API externa**, para valorizar a carteira a preço de mercado
+3. **Segundo filtro de operações** — por tipo de ativo ou moeda. Entra junto com um objeto de
+   filtro e `Specification`, substituindo o desvio atual no controller
+4. **Cotação via API externa**, para valorizar a carteira a preço de mercado. Habilita também a
+   verificação do ticker, que é a pré-condição para criar o ativo a partir da operação
+5. **Enriquecimento do emissor** via BrasilAPI — nunca no caminho crítico do cadastro, e atento
+   a que a B3 devolve o CNPJ sem os zeros à esquerda
 6. **Proventos** — dividendos, JCP e rendimentos de FII, que têm classificação tributária própria
-7. **Apuração de imposto de renda**, que depende dos proventos e dos dados cadastrais do emissor
+7. **Apuração de imposto de renda**, que depende dos proventos e dos dados cadastrais do emissor,
+   incluindo a administradora no caso de FII e ETF
 8. **Renda fixa**, que exige outro modelo: não tem ticker nem preço unitário, e preço médio
    ponderado não se aplica a aplicações com taxas e vencimentos distintos
 
