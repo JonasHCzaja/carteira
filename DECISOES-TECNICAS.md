@@ -1,5 +1,8 @@
 # Decisões técnicas — Projeto Carteira
 
+Cada decisão em quatro partes: **a decisão como afirmação** · *sem isso, o que quebra* ·
+*escolhi X em vez de Y porque* · *o custo que aceitei*.
+
 ---
 
 ## Modelagem
@@ -223,6 +226,55 @@ recusado na ordenação revela a existência de colunas que o DTO esconde, e per
 tentativa. O princípio não é "nunca revele"; é **"não revele o que o contrato esconde"**.
 
 O custo é precisar julgar caso a caso, em vez de aplicar uma regra única.
+
+**Um endpoint de listagem com filtros opcionais, não uma rota por combinação.**
+
+Sem isso, cada filtro novo multiplicaria as rotas: com `ticker`, `tipo` e `moeda`, o desenho por
+`params` exige **sete** métodos — um para cada subconjunto não vazio — e com quatro filtros,
+quinze. Escolhi um endpoint com parâmetros opcionais em vez de rotas separadas porque filtro é
+parâmetro e não rota, e porque **a forma do endpoint é contrato público enquanto a implementação
+do service não é**: decidir agora custa zero e evita quebrar clientes depois.
+
+O custo é um desvio no controller escolhendo qual consulta chamar — lógica numa camada que
+deveria só traduzir HTTP. Quando o segundo filtro entrar, ele vira um objeto de filtro passado ao
+service, com `Specification` montando a consulta, e o controller volta a ser tradução pura.
+
+**Filtro sem resultado devolve 200 com coleção vazia; 404 é só para recurso nomeado na URL.**
+
+Sem essa distinção, `GET /operacoes?ticker=XXXX` devolveria erro para uma pergunta que foi
+respondida — "quais operações têm este ticker?" tem "nenhuma" como resposta válida. O 404 é para
+`GET /ativos/{id}`, onde a URL nomeia **um recurso específico** que não existe; a coleção
+`/operacoes` existe sempre.
+
+Há também uma razão técnica para não implementar isso com `Page.isEmpty()`: ele significa "esta
+página não tem elementos", não "a consulta não encontrou nada" — pedir a página 99 de um
+resultado de duas páginas devolveria vazio e geraria um erro falso. Quem responde "nada
+encontrado" é `getTotalElements() == 0`.
+
+O custo é que o cliente precisa distinguir "lista vazia" de "lista não pedida" por conta própria.
+
+**Parâmetro de filtro presente e vazio é recusado com 400, não interpretado.**
+
+Sem isso, `?ticker=` cairia na busca filtrada por string vazia, não casaria com nada, e devolveria
+uma lista vazia — comportamento que ninguém escolheu, apenas sobrou. Escolhi recusar, com
+`@Size(min = 1)`, em vez de tratar como ausência de filtro, pelo mesmo princípio que faz o ticker
+desconhecido devolver 404 em vez de criar o ativo: **pedido ambíguo é recusado, não adivinhado.**
+
+O custo é que um formulário HTML com campo em branco envia `?ticker=` e recebe 400 — cabe ao
+cliente omitir o parâmetro quando não quiser filtrar.
+
+**O ativo não é criado a partir de uma operação de compra.**
+
+Sem o 404, um ticker digitado errado criaria um ativo novo em silêncio, e a carteira passaria a
+exibir uma posição fantasma — num sistema cujo propósito inteiro é estar certo. A criação
+automática do **emissor** é diferente porque a requisição carrega nome e CNPJ; a operação carrega
+só o ticker, que não basta para criar um ativo correto: faltariam nome, tipo, moeda e emissor.
+
+**Criação automática só é segura quando o pedido traz o suficiente para criar a coisa certa.**
+
+O custo são dois passos para a primeira compra de cada papel. Isso muda quando o ticker puder ser
+verificado contra uma fonte externa — a lista de tickers da B3 —, e aí a criação automática passa
+a ser defensável, porque a fonte recusa o ticker inexistente e fornece nome e tipo.
 
 **Os títulos dos erros distinguem a origem: "Requisição inválida" para o corpo, "Parâmetro
 inválido" para a query string.**

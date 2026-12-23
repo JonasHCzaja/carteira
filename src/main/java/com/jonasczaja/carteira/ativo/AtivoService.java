@@ -1,5 +1,6 @@
 package com.jonasczaja.carteira.ativo;
 
+import com.jonasczaja.carteira.comum.AtivoNaoEncontradoException;
 import com.jonasczaja.carteira.comum.RegraDeNegocioException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -34,6 +35,13 @@ public class AtivoService {
     @Transactional(readOnly = true)
     public Page<AtivoResponse> listarTodos(Pageable pageable){
         return ativoRepository.findAll(pageable).map(AtivoResponse::from);
+    }
+
+    public Ativo buscarEntidadePorTicker(String ticker){
+        return ativoRepository.findByTicker(ticker)
+                .orElseThrow(() -> new AtivoNaoEncontradoException(
+                        "Não foi possível encontrar o ativo com o ticker " + ticker));
+
     }
 
     private PessoaJuridica resolverEmissor(AtivoRequest request){
