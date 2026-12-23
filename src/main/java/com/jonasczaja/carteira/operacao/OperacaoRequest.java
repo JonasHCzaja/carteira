@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 public record OperacaoRequest(
 
         @NotBlank(message = "O ativo é obrigatório")
-        @Size(max = 10)
+        @Size(max = 10, message = "O ticker deve possuir no máximo 10 caracteres")
         String ticker,
 
         @NotNull(message = "O tipo da operação é obrigatório")
@@ -24,7 +24,7 @@ public record OperacaoRequest(
         BigDecimal precoUnitario,
 
         @NotNull(message = "A data é obrigatória")
-        @PastOrPresent
+        @PastOrPresent(message = "A data da operação não pode ser futura")
         LocalDateTime data
 
 ) {
